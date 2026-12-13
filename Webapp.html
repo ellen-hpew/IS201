@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Word Lantern</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            background: #131b29;
+            color: #f8f3e7;
+            font: 1rem system-ui, sans-serif;
+        }
+        main { width: min(100% - 1.5rem, 34rem); margin: 2rem auto; }
+        .home-link { color: #bde9ff; display: inline-block; margin-bottom: 1rem; }
+        .page-links { display: flex; flex-wrap: wrap; gap: 1rem; }
+        header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+        h1 { margin: 0; font: bold clamp(2rem, 8vw, 3rem) Georgia, serif; }
+        .score {
+            margin: 0;
+            padding: .65rem .9rem;
+            border-radius: 1rem;
+            background: #273549;
+            white-space: nowrap;
+        }
+        #score { color: #ffd18b; margin-left: .35rem; }
+        .instructions { color: #e0e5ef; line-height: 1.5; }
+        #board { display: grid; gap: .35rem; width: min(100%, 17rem); margin: 1rem auto; }
+        .guess-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: .35rem; }
+        .tile {
+            display: grid;
+            place-items: center;
+            aspect-ratio: 1;
+            border: 1px solid #65748a;
+            border-radius: .75rem;
+            background: #202c3d;
+            font-size: 1.4rem;
+            font-weight: 750;
+        }
+        .exact { background: #99e6d5; color: #102c29; border-color: transparent; }
+        .present { background: #ffd18b; color: #372507; border-color: transparent; }
+        .absent { background: #3a4557; color: #fff; border-color: transparent; }
+        .legend { display: flex; flex-wrap: wrap; justify-content: center; gap: .4rem; }
+        .legend span { padding: .3rem .55rem; border-radius: .5rem; font-size: .8rem; }
+        #letters {
+            display: grid;
+            grid-template-columns: repeat(13, 1fr);
+            gap: .25rem;
+            max-width: 27rem;
+            margin: .85rem auto 0;
+        }
+        .letter {
+            display: grid;
+            place-items: center;
+            min-height: 1.85rem;
+            border: 1px solid #65748a;
+            border-radius: .35rem;
+            font-size: .8rem;
+            font-weight: 700;
+        }
+        #status { min-height: 3rem; text-align: center; margin: .8rem 0 .25rem; }
+        form { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .5rem; }
+        input, button {
+            min-height: 2.75rem;
+            border: 1px solid transparent;
+            border-radius: .55rem;
+            font: inherit;
+        }
+        input { width: 7rem; padding: .4rem .6rem; text-transform: uppercase; }
+        button { padding: .4rem .8rem; background: #ffd18b; color: #261a09; font-weight: 700; cursor: pointer; }
+        button:disabled { opacity: .5; cursor: default; }
+        :focus-visible { outline: 3px solid #99e6d5; outline-offset: 3px; }
+    </style>
+</head>
+<body>
+    <main>
+        <nav class="page-links" aria-label="Site links">
+            <a class="home-link" href="index.html">Back to home</a>
+            <a class="home-link" href="Fromscratch.html">BYU Football</a>
+        </nav>
+        <header>
+            <h1>Word Lantern</h1>
+            <p class="score">Words solved <strong id="score">0</strong></p>
+        </header>
+        <p class="instructions">Find the five-letter word in six guesses. Each row shows how your guess matches the hidden word.</p>
+        <div id="board" role="group" aria-label="Guesses"></div>
+        <div class="legend" aria-label="Tile colors">
+            <span class="exact">Right spot</span>
+            <span class="present">Wrong spot</span>
+            <span class="absent">Missing</span>
+        </div>
+        <div id="letters" role="group" aria-label="Letters used this round"></div>
+        <p id="status" role="status"></p>
+        <form id="guess-form">
+            <label for="guess">Your guess</label>
+            <input id="guess" type="text" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false">
+            <button id="submit-guess" type="submit">Guess</button>
+            <button id="next-round" type="button" hidden>Next word</button>
+        </form>
+    </main>
+    <script>
+        const words = [
+            'bloom', 'cider', 'crane', 'daisy', 'dunes', 'fable', 'flint', 'frost',
+            'gleam', 'grove', 'honey', 'ivory', 'junco', 'linen', 'maple', 'melon',
+            'mirth', 'ocean', 'olive', 'otter', 'pearl', 'plume', 'quilt', 'reeds',
+            'river', 'robin', 'shade', 'shore', 'slope', 'smoke', 'solar', 'spice',
+            'stone', 'sugar', 'swift', 'thorn', 'tulip', 'vines', 'wheat', 'wrist'
+        ];
+        const maxGuesses = 6;
+        const scoreKey = 'word-lantern-words-solved';
+        const board = document.querySelector('#board');
+        const letters = document.querySelector('#letters');
+        const scoreDisplay = document.querySelector('#score');
+        const status = document.querySelector('#status');
+        const form = document.querySelector('#guess-form');
+        const input = document.querySelector('#guess');
+        const submit = document.querySelector('#submit-guess');
+        const nextRound = document.querySelector('#next-round');
+        const tileLabels = { exact: 'right spot', present: 'wrong spot', absent: 'missing' };
+        const clueStrength = { absent: 1, present: 2, exact: 3 };
+        const letterTiles = new Map();
+        let remainingWords = [];
+        let answer;
+        let guesses;
+        let roundOver;
+        let score = 0;
+
+        try {
+            const savedScore = Number(localStorage.getItem(scoreKey));
+            if (Number.isSafeInteger(savedScore) && savedScore >= 0) score = savedScore;
+        } catch {
+            // Play with an in-memory score if browser storage is unavailable.
+        }
+        scoreDisplay.textContent = score;
+
+        for (const letter of 'abcdefghijklmnopqrstuvwxyz') {
+            const tile = document.createElement('span');
+            tile.setAttribute('role', 'img');
+            tile.textContent = letter.toUpperCase();
+            letterTiles.set(letter, tile);
+            letters.append(tile);
+        }
+
+        function startRound() {
+            if (remainingWords.length === 0) {
+                remainingWords = words.filter(word => word !== answer);
+                if (answer) remainingWords.unshift(answer);
+            }
+            const firstChoice = remainingWords[0] === answer ? 1 : 0;
+            const index = firstChoice + Math.floor(Math.random() * (remainingWords.length - firstChoice));
+            [answer] = remainingWords.splice(index, 1);
+            guesses = 0;
+            roundOver = false;
+            board.replaceChildren();
+
+            for (const tile of letterTiles.values()) {
+                tile.className = 'letter';
+                tile.dataset.clue = '';
+                tile.setAttribute('aria-label', tile.textContent + ', unused');
+            }
+
+            for (let rowIndex = 0; rowIndex < maxGuesses; rowIndex++) {
+                const row = document.createElement('div');
+                row.className = 'guess-row';
+                row.setAttribute('role', 'group');
+                row.setAttribute('aria-label', 'Guess ' + (rowIndex + 1));
+                for (let column = 0; column < 5; column++) {
+                    const tile = document.createElement('span');
+                    tile.className = 'tile';
+                    tile.setAttribute('aria-hidden', 'true');
+                    row.append(tile);
+                }
+                board.append(row);
+            }
+
+            status.textContent = '6 guesses left.';
+            input.value = '';
+            input.disabled = false;
+            submit.disabled = false;
+            nextRound.hidden = true;
+        }
+
+        function gradeGuess(guess) {
+            const unusedLetters = [...answer];
+            const result = [...guess].map((letter, index) => {
+                if (letter !== answer[index]) return 'absent';
+                unusedLetters[index] = null;
+                return 'exact';
+            });
+
+            for (let index = 0; index < guess.length; index++) {
+                if (result[index] === 'exact') continue;
+                const match = unusedLetters.indexOf(guess[index]);
+                if (match === -1) continue;
+                result[index] = 'present';
+                unusedLetters[match] = null;
+            }
+            return result;
+        }
+
+        form.addEventListener('submit', event => {
+            event.preventDefault();
+            if (roundOver) return;
+            const guess = input.value.trim().toLowerCase();
+            if (!/^[a-z]{5}$/.test(guess)) {
+                status.textContent = 'Enter exactly five letters.';
+                input.focus();
+                return;
+            }
+
+            const result = gradeGuess(guess);
+            const row = board.children[guesses];
+            const feedback = result.map((grade, index) => {
+                const letter = guess[index].toUpperCase();
+                const tile = row.children[index];
+                tile.textContent = letter;
+                tile.classList.add(grade);
+                const letterTile = letterTiles.get(guess[index]);
+                if (clueStrength[grade] > (clueStrength[letterTile.dataset.clue] || 0)) {
+                    letterTile.className = 'letter ' + grade;
+                    letterTile.dataset.clue = grade;
+                    letterTile.setAttribute('aria-label', letter + ', ' + tileLabels[grade]);
+                }
+                return letter + ' ' + tileLabels[grade];
+            }).join(', ');
+            guesses++;
+            row.setAttribute('aria-label', 'Guess ' + guesses + '. ' + feedback);
+            input.value = '';
+
+            const won = guess === answer;
+            if (won || guesses === maxGuesses) {
+                roundOver = true;
+                if (won) {
+                    score++;
+                    scoreDisplay.textContent = score;
+                    try {
+                        localStorage.setItem(scoreKey, String(score));
+                    } catch {
+                        // The score still counts for the current page session.
+                    }
+                }
+                status.textContent = won
+                    ? 'You solved ' + answer.toUpperCase() + '! Score: ' + score + '.'
+                    : 'The word was ' + answer.toUpperCase() + '.';
+                input.disabled = true;
+                submit.disabled = true;
+                nextRound.hidden = false;
+                nextRound.focus();
+                return;
+            }
+
+            const left = maxGuesses - guesses;
+            status.textContent = feedback + '. ' + left + (left === 1 ? ' guess left.' : ' guesses left.');
+            input.focus();
+        });
+
+        nextRound.addEventListener('click', () => {
+            startRound();
+            input.focus();
+        });
+
+        startRound();
+    </script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+header.masthead::before {
+    opacity: 0.72;
+}
+
+#resume {
+    scroll-margin-top: 5rem;
+}
